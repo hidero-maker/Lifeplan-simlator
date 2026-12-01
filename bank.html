@@ -12,7 +12,10 @@
 .bt{display:flex;gap:8px;margin:12px 14px}.bt button,.btn{flex:1;padding:13px;border-radius:99px;border:1px solid var(--ln);background:none;color:var(--tx);font-size:15px;font-family:inherit}.bt .p,.btn.p{background:var(--ac);border-color:var(--ac);color:#17171a;font-weight:700}
 .msg{margin:10px 16px;font-size:13px;color:var(--mu);line-height:1.6}.msg.ok{color:var(--gn)}.msg.er{color:#f0937a}
 .tabs{margin-bottom:0}.tabs button{padding:9px}.row.cf{cursor:default}.cfi{width:150px;background:none;border:0;border-bottom:2px solid var(--ac);color:var(--tx);font-size:20px;text-align:right;outline:none;font-variant-numeric:tabular-nums;font-family:inherit}
-.mb{background:none;border:1px solid var(--ln);color:var(--tx);border-radius:99px;width:44px;height:36px;font-size:18px}
+.mb{background:none;border:1px solid var(--ln);color:var(--tx);border-radius:99px;width:44px;height:36px;font-size:18px;flex:none;font-family:inherit}
+.mb.dl,.mb.ad{width:auto;padding:0 12px;font-size:14px}.mb.dl{border-color:#f0937a;color:#f0937a}
+.cfn{flex:1;min-width:0;background:none;border:0;border-bottom:1px solid var(--ln);color:var(--tx);font-size:15px;padding:6px 0;outline:none;font-family:inherit}
+.row.cf .cfi{width:118px}.row.cf>div:first-child{min-width:0}.row.cf b{overflow-wrap:anywhere}
 .cid input{width:100%;font-size:14px;padding:10px;border-radius:10px;border:1px solid var(--ln);background:#121417;color:var(--tx);margin:8px 0}
 </style></head><body>
 <div class="hd"><small id="st"></small><b id="ttl">口座残高の入力</b><span>入力するとGoogleドライブに保存され、家のタブレットに反映されます</span></div>
@@ -50,20 +53,44 @@ function rec(same){var a=(data.acc||[]).filter(function(x){return x.id===sel})[0
 // ---- 収入・支出(月ごと)。タブレットと同じ smartdisplay-bank.json の cf/cfd/cfc に書く(新しい入力時刻が勝つ)
 function ym(d){return d.getFullYear()+'-'+('0'+(d.getMonth()+1)).slice(-2)}
 function defM(){var n=new Date();return n.getDate()<=10?ym(new Date(n.getFullYear(),n.getMonth()-1,1)):ym(n)}
+// 項目 {id,n,g?:'card'(クレジットカード会社),off?:1(外した),at?:変更時刻}。外した項目も名前は残る
 function cats(){var c=data.cfc||{};return{'in':c['in']||[],out:c.out||[]}}
+function isCard(c){return c.g==='card'||c.id==='o_card'}
+var cfdel='',draft={};
+// 画面を描き直す前に、入力途中の金額を覚えておく(保存までは draft に置く)
+function keep(){var m=cfm||defM();[].slice.call(document.querySelectorAll('.cfi')).forEach(function(i){(draft[m]=draft[m]||{})[i.dataset.id]=i.value})}
+// 項目の追加・外す: 最新を読み直して cfc を変え、書き戻す(タブレットとは変更時刻の新しいほうが残る)
+function cfcEdit(fn,ok){keep();msg='保存しています…';mt='';draw();
+ (Date.now()<texp?Promise.resolve():login()).then(function(){return api(DAPI+'/'+fid+'?alt=media')}).then(function(r){return r.json()}).then(function(o){
+  o.cfc=o.cfc||{};o.cfc['in']=o.cfc['in']||[];o.cfc.out=o.cfc.out||[];fn(o.cfc);o.at=new Date().toISOString();
+  return api('https://www.googleapis.com/upload/drive/v3/files/'+fid+'?uploadType=media',{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify(o)}).then(function(){data=o})})
+ .then(function(){cfdel='';msg=ok;mt='ok';draw()})
+ .catch(function(e){msg='保存できませんでした: '+e.message;mt='er';draw()})}
+function cfAdd(k){var inp=document.querySelector('.cfn[data-k="'+k+'"]'),n=((inp&&inp.value)||'').trim().slice(0,20);if(!n){msg='項目名を入れてください';mt='er';keep();draw();return}
+ var p=k.split(':'),it={id:(p[0]==='in'?'i_':p[1]==='card'?'o_card_':'o_')+Math.random().toString(36).slice(2,8),n:n,at:Date.now()};if(p[1])it.g=p[1];
+ cfcEdit(function(c){c[p[0]].push(it)},'「'+n+'」を追加しました')}
+function cfDel(v){var p=v.split(':');cfcEdit(function(c){c[p[0]].forEach(function(x){if(x.id===p[1]){x.off=1;x.at=Date.now()}})},'項目を外しました(これまでの金額は残ります)')}
 function cfv(m,id){var a=(data.cf||[]).filter(function(x){return x.m===m&&x.id===id}).sort(function(x,y){return(x.at||0)-(y.at||0)});return a.length?a[a.length-1].v:null}
 function cfdone(m){var a=(data.cfd||[]).filter(function(x){return x.m===m}).sort(function(x,y){return(x.at||0)-(y.at||0)});return a.length?!!a[a.length-1].done:false}
 function num(s){var t=String(s||'').replace(/[^\d]/g,'');return t===''?null:+t}
 function cfDraw(){var m=cfm||defM(),C=cats(),p=m.split('-'),ti=0,to=0;
- function row(c,k){var v=cfv(m,c.id);if(v!=null){if(k==='in')ti+=v;else to+=v}return'<div class="box row cf"><div><b>'+esc(c.n)+'</b></div><div style="display:flex;align-items:center;gap:6px"><input class="cfi" data-id="'+esc(c.id)+'" type="text" inputmode="numeric" value="'+(v!=null?Number(v).toLocaleString('ja-JP'):'')+'" placeholder="0"><span class="v" style="font-size:14px">円</span></div></div>'}
+ var dm=draft[m]||{},ct=0;
+ function vis(c){return!c.off||cfv(m,c.id)!=null}
+ function row(c,k){var v=cfv(m,c.id),key=k+':'+c.id;if(v!=null){if(k==='in')ti+=v;else to+=v;if(isCard(c))ct+=v}var shown=dm[c.id]!=null?dm[c.id]:(v!=null?Number(v).toLocaleString('ja-JP'):'');
+  var bt=c.off?'':cfdel===key?'<button class="mb dl" data-del="'+esc(key)+'" data-y="1">外す</button><button class="mb" data-del="">戻す</button>':'<button class="mb" data-del="'+esc(key)+'" aria-label="'+esc(c.n)+'を外す">×</button>';
+  return'<div class="box row cf"><div><b>'+esc(c.n)+'</b>'+(c.off?'<small>外した項目</small>':'')+'</div><div style="display:flex;align-items:center;gap:6px"><input class="cfi" data-id="'+esc(c.id)+'" type="text" inputmode="numeric" value="'+esc(shown)+'" placeholder="0"><span class="v" style="font-size:14px">円</span>'+bt+'</div></div>'}
+ function add(k,ph,lab){return'<div class="box row cf"><input class="cfn" data-k="'+k+'" placeholder="'+ph+'"><button class="mb ad" data-add="'+k+'">'+lab+'</button></div>'}
  var h='<div class="box" style="display:flex;justify-content:space-between;align-items:center"><button class="mb" data-cm="-1">‹</button><b style="font-size:18px">'+(+p[0])+'年'+(+p[1])+'月</b><button class="mb" data-cm="1">›</button></div>';
  if(!C['in'].length&&!C.out.length)return h+'<div class="msg">収入・支出の項目がまだありません。タブレットのアプリを新しい版にすると、数分でここに出ます</div>';
- h+='<div class="msg" style="margin-bottom:0">収入</div>'+C['in'].map(function(c){return row(c,'in')}).join('')+'<div class="msg" style="margin-bottom:0">支出</div>'+C.out.map(function(c){return row(c,'out')}).join('');
+ var cards=C.out.filter(function(c){return isCard(c)&&vis(c)}).map(function(c){return row(c,'out')}).join('');
+ h+='<div class="msg" style="margin-bottom:0">収入</div>'+C['in'].filter(vis).map(function(c){return row(c,'in')}).join('')+add('in','収入の項目名','追加');
+ h+='<div class="msg" style="margin-bottom:0">支出 ・ クレジットカード(会社ごと) 計 '+yen(ct)+'</div>'+cards+add('out:card','カード会社名(例: 楽天カード)','追加');
+ h+='<div class="msg" style="margin-bottom:0">支出 ・ その他</div>'+C.out.filter(function(c){return!isCard(c)&&vis(c)}).map(function(c){return row(c,'out')}).join('')+add('out','支出の項目名','追加');
  h+='<div class="msg">保存済み: 収入 '+yen(ti)+' − 支出 '+yen(to)+' = '+(ti-to>=0?'+':'−')+yen(Math.abs(ti-to))+' ・ '+(cfdone(m)?'<span style="color:var(--gn)">✓ 入力完了</span>':'入力中')+'</div>';
  h+='<div class="bt"><button id="cfs">保存</button><button class="p" id="cfd">'+(cfdone(m)?'保存(完了のまま)':'保存して入力完了')+'</button></div>';
  if(cfdone(m))h+='<div class="bt"><button id="cfu">入力完了を取り消す</button></div>';
  return h+'<div class="msg '+mt+'">'+esc(msg||'金額を入れて保存してください。レポートは、全口座の残高と、前月の収入・支出の「入力完了」がそろってから作られます')+'</div>'}
-function cfSave(done){var m=cfm||defM(),vals=[].slice.call(document.querySelectorAll('.cfi')).map(function(i){return{id:i.dataset.id,v:num(i.value)}});
+function cfSave(done){keep();var m=cfm||defM(),vals=[].slice.call(document.querySelectorAll('.cfi')).map(function(i){return{id:i.dataset.id,v:num(i.value)}});
  msg='保存しています…';mt='';draw();var at=Date.now();
  (Date.now()<texp?Promise.resolve():login()).then(function(){return api(DAPI+'/'+fid+'?alt=media')}).then(function(r){return r.json()}).then(function(o){
   o.cf=o.cf||[];vals.forEach(function(x){var cur=null;o.cf.forEach(function(e){if(e.m===m&&e.id===x.id&&(!cur||(e.at||0)>(cur.at||0)))cur=e});
@@ -71,7 +98,7 @@ function cfSave(done){var m=cfm||defM(),vals=[].slice.call(document.querySelecto
   if(done!==null){o.cfd=(o.cfd||[]).filter(function(e){return e.m!==m});o.cfd.push({m:m,done:done?1:0,at:at})}
   o.at=new Date().toISOString();
   return api('https://www.googleapis.com/upload/drive/v3/files/'+fid+'?uploadType=media',{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify(o)}).then(function(){data=o})})
- .then(function(){msg='保存しました'+(done?'(入力完了)':done===false?'(入力完了を取り消し)':'')+'。数分でタブレットに反映されます';mt='ok';draw()})
+ .then(function(){delete draft[m];msg='保存しました'+(done?'(入力完了)':done===false?'(入力完了を取り消し)':'')+'。数分でタブレットに反映されます';mt='ok';draw()})
  .catch(function(e){msg='保存できませんでした: '+e.message;mt='er';draw()})}
 function draw(){var m=$('#main');$('#st').textContent=tok?'● Googleでログイン中':'';
  $('#ttl').textContent=mode==='cf'?'収入・支出の入力':'口座残高の入力';
@@ -91,7 +118,9 @@ document.addEventListener('click',function(e){var t=e.target,r;
  if(t.id==='rl'){load();return}
  if(t.id==='ok'){rec(false);return}if(t.id==='same'){rec(true);return}
  if(t.dataset&&t.dataset.mode){mode=t.dataset.mode;msg='';mt='';draw();return}
- if(t.dataset&&t.dataset.cm){var p=(cfm||defM()).split('-');cfm=ym(new Date(+p[0],+p[1]-1+(+t.dataset.cm),1));msg='';mt='';draw();return}
+ if(t.dataset&&t.dataset.add){cfAdd(t.dataset.add);return}
+ if(t.dataset&&t.dataset.del!=null){if(t.dataset.y){cfDel(t.dataset.del);return}keep();cfdel=t.dataset.del;msg=cfdel?'「外す」を押すと、この項目を入力欄から外します(これまでの金額は残ります)':'';mt='';draw();return}
+ if(t.dataset&&t.dataset.cm){keep();var p=(cfm||defM()).split('-');cfm=ym(new Date(+p[0],+p[1]-1+(+t.dataset.cm),1));msg='';mt='';draw();return}
  if(t.id==='cfs'){cfSave(null);return}if(t.id==='cfd'){cfSave(true);return}if(t.id==='cfu'){cfSave(false);return}
  if((r=t.closest('.row'))&&!r.classList.contains('cf')){sel=r.dataset.id;msg='';draw();var v=$('#v');if(v)v.focus()}});
 draw();
