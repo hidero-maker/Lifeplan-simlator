@@ -40,7 +40,7 @@ function load(){msg='読み込んでいます…';mt='';draw();
  var q=encodeURIComponent("name='"+FILE+"' and trashed=false");
  return api(DAPI+'?q='+q+'&orderBy=modifiedTime%20desc&pageSize=1&fields=files(id,description)').then(function(r){return r.json()}).then(function(j){
   if(!j.files||!j.files.length)throw new Error('タブレットのデータが見つかりません。タブレットの設定(お金 → 口座残高)で「スマホから入力」を「使う」にして、数分後に開き直してください');
-  fid=j.files[0].id;msiRead(j.files[0].description);return api(DAPI+'/'+fid+'?alt=media').then(function(r){return r.json()})}).then(function(o){data=o;if(!sel&&data.acc&&data.acc.length)sel=data.acc[0].id;msg='';draw()})
+  fid=j.files[0].id;msiRead(j.files[0].description);return api(DAPI+'/'+fid+'?alt=media').then(function(r){return r.json()})}).then(function(o){data=o;if(!sel&&data.acc&&data.acc.length)sel=data.acc[0].id;msg='';draw();return msiLoad()})
  .catch(function(e){msg=e.message;mt='er';draw()})}
 function rec(same){var a=(data.acc||[]).filter(function(x){return x.id===sel})[0];if(!a)return;var l=last(a.id),v;
  if(same){if(!l){msg='まだ前回の残高がありません';mt='er';draw();return}v=l.v}else{v=+String($('#v').value).replace(/[^\d]/g,'');if(!$('#v').value.trim()){msg='金額を入れてください';mt='er';draw();return}}
@@ -87,11 +87,41 @@ function memoSave(){memoKeep();var t=$('#mm');if(!t)return;var m=t.dataset.m;msg
   return api('https://www.googleapis.com/upload/drive/v3/files/'+fid+'?uploadType=media',{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify(o)}).then(function(){data=o})})
  .then(function(){delete mdraft[m];msg='メモを保存しました。数分でタブレットに反映されます';mt='ok';draw()})
  .catch(function(e){msg='保存できませんでした: '+e.message;mt='er';draw()})}
-// 明細(カード・給料)から読み取った金額。クラウドのルーチンが bank.json の説明欄に {app:'meisai',r:[{m,id,v,at,s}]} を書く
-// タブレットが空の欄を自動で埋める。このページでは、まだ空の欄に明細の金額を入れて表示する(「保存」で記録される)
-var msi={};
+// 明細(カード・給料)から読み取った金額。クラウドのルーチンが meisai-autofill.json の説明欄に {app:'meisai',r:[{m,id,v,at,s}]} を書く。
+// このページ(drive.file)はそのファイルを最初は見られないので、一度だけGoogleのファイル選択でそのファイルを選んでもらう(そのファイルだけ読めるようになる)。
+// 読めたら、まだ空の欄に明細の金額を入れて自動で保存する(手で入れた金額は変えない)。タブレットはこのページが保存した値を取り込む
+var MSF='meisai-autofill.json',msi={},msok=null;
 function msiRead(t){msi={};var o;try{o=JSON.parse(t||'')}catch(e){return}if(!o||o.app!=='meisai'||!o.r)return;
- o.r.forEach(function(x){if(x&&/^\d{4}-\d\d$/.test(x.m||'')&&x.id&&+x.v>=0)(msi[x.m]=msi[x.m]||{})[x.id]={v:Math.round(+x.v),s:String(x.s||'').slice(0,60)}})}
+ o.r.forEach(function(x){if(x&&/^\d{4}-\d\d$/.test(x.m||'')&&x.id&&+x.v>=0)(msi[x.m]=msi[x.m]||{})[x.id]={v:Math.round(+x.v),s:String(x.s||'').slice(0,60),at:+x.at||0}})}
+function msiLoad(){var q=encodeURIComponent("name='"+MSF+"' and trashed=false");
+ return api(DAPI+'?q='+q+'&orderBy=modifiedTime%20desc&pageSize=1&fields=files(id,description)').then(function(r){return r.json()}).then(function(j){
+  if(!j.files||!j.files.length){msok=false;draw();return}msok=true;msiRead(j.files[0].description);return msiAuto()})
+ .catch(function(){msok=false;draw()})}
+// 空の欄(値が無い、または明細より前に空にした欄)に明細の金額を書く。外した項目には入れない
+function msiAuto(){var C=cats(),ids={},at=Date.now(),add=[];C['in'].concat(C.out).forEach(function(c){if(!c.off)ids[c.id]=1});
+ Object.keys(msi).forEach(function(m){Object.keys(msi[m]).forEach(function(id){if(!ids[id])return;var x=msi[m][id],cur=null;(data.cf||[]).forEach(function(e){if(e.m===m&&e.id===id&&(!cur||(e.at||0)>(cur.at||0)))cur=e});
+  if(cur&&(cur.v!=null||(cur.at||0)>=x.at))return;add.push({m:m,id:id,v:x.v,at:at,by:'meisai'})})});
+ if(!add.length){draw();return}
+ return api(DAPI+'/'+fid+'?alt=media').then(function(r){return r.json()}).then(function(o){o.cf=o.cf||[];var n=0;
+  add.forEach(function(a){var cur=null;o.cf.forEach(function(e){if(e.m===a.m&&e.id===a.id&&(!cur||(e.at||0)>(cur.at||0)))cur=e});if(cur&&(cur.v!=null||(cur.at||0)>=msi[a.m][a.id].at))return;o.cf=o.cf.filter(function(e){return!(e.m===a.m&&e.id===a.id)});o.cf.push(a);n++});
+  if(!n){data=o;return 0}o.at=new Date().toISOString();
+  return api('https://www.googleapis.com/upload/drive/v3/files/'+fid+'?uploadType=media',{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify(o)}).then(function(){data=o;return n})})
+ .then(function(n){if(n){msg='明細の金額を'+n+'件、空の欄に入れました。数分でタブレットに反映されます';mt='ok'}draw()})
+ .catch(function(e){msg='明細の金額を保存できませんでした: '+e.message;mt='er';draw()})}
+// Googleのファイル選択(Picker)。APIキーはこのスマホにだけ保存する。アプリ番号はクライアントIDの先頭の数字
+function pkKey(){try{return localStorage.getItem('sdbank.pk')||''}catch(e){return''}}
+function loadPicker(){return new Promise(function(res,rej){function go(){gapi.load('picker',{callback:res,onerror:function(){rej(new Error('ファイル選択の部品を読み込めませんでした'))}})}
+ if(window.gapi&&gapi.load)return go();var s=document.createElement('script');s.src='https://apis.google.com/js/api.js';s.onload=go;s.onerror=function(){rej(new Error('ファイル選択の部品を読み込めませんでした'))};document.head.appendChild(s)})}
+function msPick(){var k=pkKey();if(!k){msg='先にAPIキーを入れてください';mt='er';draw();return}
+ (Date.now()<texp?Promise.resolve():login()).then(loadPicker).then(function(){
+  var v=new google.picker.DocsView(google.picker.ViewId.DOCS).setQuery(MSF).setMode(google.picker.DocsViewMode.LIST).setIncludeFolders(false);
+  new google.picker.PickerBuilder().addView(v).setOAuthToken(tok).setDeveloperKey(k).setAppId(cid().split('-')[0]).setTitle('「'+MSF+'」を選んでください')
+   .setCallback(function(d){if(d[google.picker.Response.ACTION]===google.picker.Action.PICKED){msg='明細の自動入力をつなぎました';mt='ok';msiLoad()}}).build().setVisible(true)})
+ .catch(function(e){msg='ファイル選択を開けませんでした: '+e.message;mt='er';draw()})}
+function msBox(){if(msok!==false)return'';var k=pkKey();
+ return'<div class="box cid"><div class="t">明細の自動入力(1回だけの設定)</div><div class="msg" style="margin:6px 0">ドライブの「明細」フォルダに入れたカード・給料の明細の金額を、空の欄に自動で入れます。下のボタンで「'+MSF+'」を選ぶと、このページがそのファイルだけ読めるようになります。</div>'
+  +(k?'':'<input id="pk" placeholder="APIキー(AIza…)"><button class="btn" id="pks">APIキーを保存</button>')
+  +(k?'<button class="btn p" id="msp">明細の自動入力をつなぐ</button>':'')+'</div>'}
 function num(s){var t=String(s||'').replace(/[^\d]/g,'');return t===''?null:+t}
 function cfDraw(){var m=cfm||defM(),C=cats(),p=m.split('-'),ti=0,to=0;
  var dm=draft[m]||{},ct=0;
@@ -129,6 +159,7 @@ function draw(){memoKeep();var m=$('#main');$('#st').textContent=tok?'● Google
  if(!tok){m.innerHTML='<div class="bt"><button class="p" id="li">Googleでログイン</button></div>'+(msg?'<div class="msg '+mt+'">'+esc(msg)+'</div>':'');return}
  if(!data){m.innerHTML='<div class="msg '+mt+'">'+esc(msg)+'</div>'+(mt==='er'?'<div class="bt"><button id="rl">読み込み直す</button></div>':'');return}
  var tabs='<div class="bt tabs"><button class="'+(mode==='bk'?'p':'')+'" data-mode="bk">口座残高</button><button class="'+(mode==='cf'?'p':'')+'" data-mode="cf">収入・支出</button></div>';
+ tabs+=msBox();
  if(mode==='cf'){m.innerHTML=tabs+cfDraw();[].slice.call(document.querySelectorAll('.cfi')).forEach(function(i){i.addEventListener('input',function(){var t=i.value.replace(/[^\d]/g,'');i.value=t?Number(t).toLocaleString('ja-JP'):''})});return}
  var L=data.acc||[],a=L.filter(function(x){return x.id===sel})[0],l=a?last(a.id):null,h=tabs;
  if(a)h+='<div class="box ed"><div class="t">'+esc(a.n||'口座')+' ・ '+esc(own(a.own))+'</div><input id="v" type="text" inputmode="numeric" placeholder="'+(l?Number(l.v).toLocaleString('ja-JP'):'今の残高')+'"><div class="n">'+(l?'前回 '+yen(l.v)+'('+md(l.d)+')':'まだ入力がありません')+'</div><label>記録する日<input id="d" type="date" value="'+ymd(new Date())+'"></label></div>';
@@ -140,6 +171,8 @@ document.addEventListener('click',function(e){var t=e.target,r;
  if(t.id==='cis'){var v=$('#ci').value.trim();if(v){try{localStorage.setItem('sdbank.cid',v)}catch(x){}}draw();return}
  if(t.id==='li'){login().then(load).catch(function(x){msg=x.message;mt='er';draw()});return}
  if(t.id==='rl'){load();return}
+ if(t.id==='pks'){var k=($('#pk').value||'').trim();if(!/^AIza[\w-]{20,}$/.test(k)){msg='APIキーの形が違います(AIzaで始まる文字列)';mt='er';draw();return}try{localStorage.setItem('sdbank.pk',k)}catch(x){}msg='APIキーを保存しました。「明細の自動入力をつなぐ」を押してください';mt='ok';draw();return}
+ if(t.id==='msp'){msPick();return}
  if(t.id==='ok'){rec(false);return}if(t.id==='same'){rec(true);return}
  if(t.dataset&&t.dataset.mode){mode=t.dataset.mode;msg='';mt='';draw();return}
  if(t.dataset&&t.dataset.add){cfAdd(t.dataset.add);return}
