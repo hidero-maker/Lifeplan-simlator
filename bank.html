@@ -109,7 +109,8 @@ function msiAuto(){var C=cats(),ids={},at=Date.now(),add=[];C['in'].concat(C.out
  .then(function(n){if(n){msg='明細の金額を'+n+'件、空の欄に入れました。数分でタブレットに反映されます';mt='ok'}draw()})
  .catch(function(e){msg='明細の金額を保存できませんでした: '+e.message;mt='er';draw()})}
 // Googleのファイル選択(Picker)。APIキーはこのスマホにだけ保存する。アプリ番号はクライアントIDの先頭の数字
-function pkKey(){try{return localStorage.getItem('sdbank.pk')||''}catch(e){return''}}
+// APIキーも、同じサイトのライフプランのアプリに保存されているものを使う(無ければこのページで入れたもの)
+function pkKey(){try{var o=JSON.parse(localStorage.getItem('lifeplan-simulator.v1')||'{}');if(o.settings&&o.settings.apiKey)return o.settings.apiKey}catch(e){}try{return localStorage.getItem('sdbank.pk')||''}catch(e){return''}}
 function loadPicker(){return new Promise(function(res,rej){function go(){gapi.load('picker',{callback:res,onerror:function(){rej(new Error('ファイル選択の部品を読み込めませんでした'))}})}
  if(window.gapi&&gapi.load)return go();var s=document.createElement('script');s.src='https://apis.google.com/js/api.js';s.onload=go;s.onerror=function(){rej(new Error('ファイル選択の部品を読み込めませんでした'))};document.head.appendChild(s)})}
 function msPick(){var k=pkKey();if(!k){msg='先にAPIキーを入れてください';mt='er';draw();return}
